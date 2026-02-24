@@ -30,8 +30,14 @@ def chooses_indices(function):
             df=pd.read_csv(label_path,sep=",")
             group_by_translator=df.groupby(by="Translator",axis=0)
             for name,data in group_by_translator:
-                row_index=group_by_translator.groups[name]
-                indexes=random.choices(row_index,k=number)
+                row_index=group_by_translator.groups[name].tolist()
+                # 获取某个翻译员下的视频数
+                row_len=len(row_index)
+                if number>row_len:
+                    logger.warning(f"The number drawn exceeds the maximum limit, The {name} translator in the {dataset_type} folder has only {row_len} videos!")
+                    indexes=random.sample(row_index,k=row_len)
+                else:
+                    indexes=random.sample(row_index,k=number)
                 # 打乱顺序
                 if shuffle:
                     random.shuffle(indexes)
@@ -87,7 +93,7 @@ def random_number(dataset_dir:str,min_number:int,max_number:int,shuffle:bool,lim
     return number,shuffle,dataset_type
 
 # 随机抽取数字改
-def random_number_c(min_number:int,max_number:int,limit:int=None):
+def random_number_c(min_number:int,max_number:int,limit:int=None)->int:
     if min_number == 0:
         logger.warning(f"The lower limit should ideally not be zero!")
     # 判断上限是否合规
@@ -106,7 +112,7 @@ def random_number_c(min_number:int,max_number:int,limit:int=None):
 
 
 # 抽取索引改
-def random_chooses_indices_c(dataset_dir:str,dataset_type:str,min_number:int,max_number:int,shuffle:bool=True):
+def random_chooses_indices_c(dataset_dir:str,dataset_type:str,min_number:int,max_number:int,shuffle:bool=True,set_limit:bool=True):
     if not os.path.exists(dataset_dir):
         logger.error(f"Current directory not exists {dataset_dir}!")
         return False
@@ -119,10 +125,16 @@ def random_chooses_indices_c(dataset_dir:str,dataset_type:str,min_number:int,max
         df = pd.read_csv(label_path, sep=",")
         group_by_translator = df.groupby(by="Translator", axis=0)
         for name,data in group_by_translator:
-            row_index=group_by_translator.groups[name]
+            row_index=group_by_translator.groups[name].tolist()
             index_len=len(row_index)
-            number=random_number_c(min_number=min_number,max_number=max_number,limit=index_len)
-            indexes=random.choices(row_index,k=number)
+            if set_limit:
+                number=random_number_c(min_number=min_number,max_number=max_number,limit=index_len)
+            else:
+                number=random_number_c(min_number=min_number,max_number=max_number,limit=None)
+            if number>index_len:
+                indexes=random.sample(row_index,k=index_len)
+            else:
+                indexes=random.sample(row_index,k=number)
             if shuffle:
                 random.shuffle(indexes)
                 collection[name]=df.iloc[indexes]
@@ -161,21 +173,24 @@ def create_label_file(collect:Dict[str,pd.DataFrame],path:str=None,dataset_type:
     logger.info(f"{path} written successfully!")
 
 # 创建所有label csv
-def create_label_dir(dataset_dir:str,min_number:int,max_number:int,number:int=4,shuffle:bool=True,is_random:bool=True,change_random:bool=False):
+def create_label_dir(dataset_dir:str,min_number:int,max_number:int,number:int=4,shuffle:bool=True,is_random:bool=True,change_random:bool=False,limit:int=None):
     origin_label_path=os.path.join(dataset_dir,"label")
     label_files=glob(f"{origin_label_path}/*")
     for label_file in label_files:
         df=pd.read_csv(label_file)
         translator = df.groupby(by="Translator", axis=0)
         size=translator.size().values
-        limit=np.min(size)
+        limit=np.min(size) # 默认的限制
         dataset_type=os.path.splitext(os.path.basename(label_file))[0]
         if is_random:
             if not change_random:
                 collect=random_number(dataset_dir=dataset_dir,min_number=min_number,max_number=max_number,
-                              shuffle=shuffle,dataset_type=dataset_type)
+                              shuffle=shuffle,limit=limit,dataset_type=dataset_type)
             else:
-                collect=random_chooses_indices_c(dataset_dir,dataset_type,min_number,max_number,shuffle)
+                if limit is None:
+                    collect=random_chooses_indices_c(dataset_dir,dataset_type,min_number,max_number,shuffle,set_limit=True)
+                else:
+                    collect = random_chooses_indices_c(dataset_dir, dataset_type, min_number, max_number, shuffle, set_limit=False)
         else:
             collect=fixed_number(dataset_dir=dataset_dir,number=number,shuffle=shuffle,limit=limit,
                                  dataset_type=dataset_type)
@@ -223,22 +238,25 @@ def create_video_dir(intent_dir:str,origin_dir:str,label_dir:str):
 
 def main():
     parser=ArgumentParser(description="create mini CE-CSL Dataset!")
-    parser.add_argument("--random","-r",choices=[True,False],default=True,dest="random",type=bool,help="random make label number!")
+    parser.add_argument("--random","-r",action='store_true',dest="random",help="random make label number!")
     parser.add_argument("--min",default=1,type=int,dest="min",help="Minimum selectable quantity")
     parser.add_argument("--max",default=4,type=int,dest="max",help="Maximum extraction quantity")
     parser.add_argument("--number","-n",default=2,type=int,dest="number",help="Fixed extraction quantity")
-    parser.add_argument("--shuffle","-s",default=True,type=bool,choices=[True,False],dest="shuffle",help="Shuffle the order")
+    parser.add_argument("--shuffle","-s",action="store_true",dest="shuffle",help="Shuffle the order")
     parser.add_argument("--intent","-i",default="mini_csl",type=str,dest="intent",help="Target Directory")
     parser.add_argument("--origin_dir","-o",default="CE-CSL",type=str,dest="origin_dir",help="Origin Directory")
     parser.add_argument("--label_dir","-l",default="./mini_csl/label",type=str,dest="label_dir",help="Label Directory")
-    parser.add_argument("--change","-c",default=False,type=bool,dest="change",choices=[False,True],help="Whether to use the improved method")
+    parser.add_argument("--change","-c",action="store_false",dest="change",help="Whether to use the improved method")
     args=parser.parse_args()
+    if os.path.exists(args.intent):
+        shutil.rmtree(args.intent)
+        logger.info(f"The {args.intent} directory has been cleared")
     create_label_dir(dataset_dir=args.origin_dir,min_number=args.min,max_number=args.max,number=args.number,shuffle=args.shuffle,is_random=args.random,change_random=args.change)
     create_video_dir(intent_dir=args.intent,origin_dir=args.origin_dir,label_dir=args.label_dir)
     # 简短的指令
-    # python create_mini_dataset.py
+    # python create_mini_dataset.py -rsc
     # 完整指令（需要根据实际更改）
-    # Python create_mini_dataset.py -o CE-CSL -i mini_csl -l ./mini_csl/label -s True --min 1 --max 4 -n 2 -r True -c False
+    # python create_mini_dataset.py -rsc -o CE-CSL -i mini_csl -l ./mini_csl/label --min 1 --max 4 -n 2
 
 if __name__=="__main__":
     # create_video_dir("mini_csl","CE-CSL","./mini_csl/label")
